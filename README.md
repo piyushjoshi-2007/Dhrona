@@ -1,5 +1,9 @@
 # Dhrona — PBL Portal
 
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-Visit%20Portal-ff4500?style=for-the-badge)](https://dhrona.xyz)
+
+**Live URL:** [https://dhrona-teal.vercel.app/](https://dhrona-teal.vercel.app/)
+
 A streamlined, role-based **Project-Based Learning (PBL)** management workspace built for college students, faculty mentors, and coordinators. Dhrona replaces scattered WhatsApp groups and missing Drive links with one structured, phase-driven portal.
 
 ---
