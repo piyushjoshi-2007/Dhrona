@@ -5,7 +5,7 @@ import {
   where,
   getDocs,
   doc,
-  getDoc,
+  setDoc,
   updateDoc,
 } from "firebase/firestore";
 import { signOut } from "firebase/auth";
@@ -13,16 +13,54 @@ import { auth, db } from "../firebase/config";
 import { useAuth } from "../context/AuthContext";
 import toast from "react-hot-toast";
 
+const QUICK_FEEDBACK = [
+  "Drive link access denied — enable Anyone with link.",
+  "Repo link broken or empty — please update.",
+  "Add clearer problem scope and objectives.",
+  "Include testing screenshots and deployment link.",
+];
+
 export default function FacultyDashboard() {
   const { user, userData } = useAuth();
   const [teams, setTeams] = useState([]);
   const [p1Subs, setP1Subs] = useState({});
   const [p2Subs, setP2Subs] = useState({});
   const [p3Subs, setP3Subs] = useState({});
+  const [gradesMap, setGradesMap] = useState({});
   const [feedbackMap, setFeedbackMap] = useState({});
   const [marksMap, setMarksMap] = useState({});
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState(null);
+
+  // Admin-assigned subjects only
+  const allowedSubjects = userData?.subjects || [];
+
+  // Subject PBL Start / Manage state
+  const [pblSubjects, setPblSubjects] = useState([]);
+  const [newSubjectName, setNewSubjectName] = useState(
+    allowedSubjects[0] || ""
+  );
+  const [startDate, setStartDate] = useState(
+    new Date().toISOString().split("T")[0]
+  );
+  const [savingSubject, setSavingSubject] = useState(false);
+
+  // UX controls
+  const [searchQuery, setSearchQuery] = useState("");
+  const [filterTab, setFilterTab] = useState("all"); // all | review | waiting | completed
+  const [editingMarksTeamId, setEditingMarksTeamId] = useState(null);
+  const [editMid, setEditMid] = useState("");
+  const [editFinal, setEditFinal] = useState("");
+
+  useEffect(() => {
+    if (allowedSubjects.length > 0) {
+      setNewSubjectName((prev) =>
+        allowedSubjects.includes(prev) ? prev : allowedSubjects[0]
+      );
+    } else {
+      setNewSubjectName("");
+    }
+  }, [userData?.subjects]);
 
   const fetchAssignedTeams = async () => {
     try {
@@ -34,20 +72,38 @@ export default function FacultyDashboard() {
       const teamList = snap.docs.map((d) => d.data());
       setTeams(teamList);
 
-      const s1 = {}, s2 = {}, s3 = {};
-      for (const t of teamList) {
-        const sub1 = await getDoc(doc(db, "submissions", `${t.teamId}_p1`));
-        if (sub1.exists()) s1[t.teamId] = sub1.data();
+      const s1 = {},
+        s2 = {},
+        s3 = {},
+        gMap = {};
 
-        const sub2 = await getDoc(doc(db, "submissions", `${t.teamId}_p2`));
-        if (sub2.exists()) s2[t.teamId] = sub2.data();
+      const teamIds = teamList.map((t) => t.teamId);
+      for (let i = 0; i < teamIds.length; i += 30) {
+        const chunk = teamIds.slice(i, i + 30);
 
-        const sub3 = await getDoc(doc(db, "submissions", `${t.teamId}_p3`));
-        if (sub3.exists()) s3[t.teamId] = sub3.data();
+        const [subsSnap, gradesSnap] = await Promise.all([
+          getDocs(
+            query(collection(db, "submissions"), where("teamId", "in", chunk))
+          ),
+          getDocs(query(collection(db, "grades"), where("teamId", "in", chunk))),
+        ]);
+
+        subsSnap.docs.forEach((d) => {
+          const data = d.data();
+          if (data.phase === 1) s1[data.teamId] = data;
+          if (data.phase === 2) s2[data.teamId] = data;
+          if (data.phase === 3) s3[data.teamId] = data;
+        });
+
+        gradesSnap.docs.forEach((d) => {
+          gMap[d.id] = d.data();
+        });
       }
+
       setP1Subs(s1);
       setP2Subs(s2);
       setP3Subs(s3);
+      setGradesMap(gMap);
     } catch (err) {
       toast.error(err.message);
     } finally {
@@ -59,14 +115,103 @@ export default function FacultyDashboard() {
     fetchAssignedTeams();
   }, [user.uid]);
 
+  useEffect(() => {
+    const loadSubjects = async () => {
+      try {
+        const snap = await getDocs(collection(db, "subjects"));
+        setPblSubjects(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+      } catch (err) {
+        console.error(err);
+      }
+    };
+    loadSubjects();
+  }, []);
+
+  const makeSubjectId = (name) =>
+    name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_");
+
+  const handleStartSubjectPbl = async (e) => {
+    e.preventDefault();
+    const cleanName = newSubjectName.trim();
+    if (!cleanName || !startDate) return;
+
+    if (!allowedSubjects.includes(cleanName)) {
+      toast.error("You do not have access to start this subject.");
+      return;
+    }
+
+    setSavingSubject(true);
+    try {
+      const id = makeSubjectId(cleanName);
+      const payload = {
+        id,
+        name: cleanName,
+        isActive: true,
+        startDate,
+        startedBy: user.uid,
+        startedByName: userData?.name || "Faculty",
+        updatedAt: new Date().toISOString(),
+      };
+      await setDoc(doc(db, "subjects", id), payload, { merge: true });
+      setPblSubjects((prev) => {
+        const exists = prev.some((s) => s.id === id);
+        return exists
+          ? prev.map((s) => (s.id === id ? payload : s))
+          : [...prev, payload];
+      });
+      toast.success(`${cleanName} PBL started!`);
+    } catch (err) {
+      toast.error(err.message);
+    } finally {
+      setSavingSubject(false);
+    }
+  };
+
+  const handleToggleSubject = async (sub) => {
+    if (!allowedSubjects.includes(sub.name)) {
+      toast.error("You do not have access to modify this subject.");
+      return;
+    }
+
+    try {
+      const nextState = !sub.isActive;
+      await updateDoc(doc(db, "subjects", sub.id), {
+        isActive: nextState,
+        updatedAt: new Date().toISOString(),
+      });
+      setPblSubjects((prev) =>
+        prev.map((s) => (s.id === sub.id ? { ...s, isActive: nextState } : s))
+      );
+      toast.success(
+        `${sub.name} PBL ${nextState ? "resumed" : "paused"} for students.`
+      );
+    } catch (err) {
+      toast.error(err.message);
+    }
+  };
+
+  const getTeamState = (team) => {
+    if (team.status === "completed") return "completed";
+    const sub =
+      team.currentPhase === 1
+        ? p1Subs[team.teamId]
+        : team.currentPhase === 2
+        ? p2Subs[team.teamId]
+        : p3Subs[team.teamId];
+    if (sub && sub.status === "pending") return "review";
+    return "waiting";
+  };
+
   const handleApproveP1 = async (teamId) => {
     setBusyId(teamId);
     try {
-      await updateDoc(doc(db, "submissions", `${teamId}_p1`), {
-        status: "approved",
-        feedback: feedbackMap[teamId]?.trim() || "Approved! Move to Phase 2.",
-      });
-      await updateDoc(doc(db, "teams", teamId), { currentPhase: 2 });
+      await Promise.all([
+        updateDoc(doc(db, "submissions", `${teamId}_p1`), {
+          status: "approved",
+          feedback: feedbackMap[teamId]?.trim() || "Approved! Move to Phase 2.",
+        }),
+        updateDoc(doc(db, "teams", teamId), { currentPhase: 2 }),
+      ]);
 
       setTeams((prev) =>
         prev.map((t) => (t.teamId === teamId ? { ...t, currentPhase: 2 } : t))
@@ -75,7 +220,7 @@ export default function FacultyDashboard() {
         ...prev,
         [teamId]: { ...prev[teamId], status: "approved" },
       }));
-      toast.success("Phase 1 Approved! Phase 2 unlocked.");
+      toast.success("Phase 1 approved! Phase 2 unlocked.");
     } catch (err) {
       toast.error(err.message);
     } finally {
@@ -86,7 +231,7 @@ export default function FacultyDashboard() {
   const handleRequestChanges = async (teamId, phase) => {
     const comment = feedbackMap[teamId]?.trim();
     if (!comment) {
-      toast.error("Feedback likhna zaroori hai bhai!");
+      toast.error("Please add feedback or click a quick chip first.");
       return;
     }
 
@@ -97,12 +242,17 @@ export default function FacultyDashboard() {
         feedback: comment,
       });
 
-      const setter = phase === 1 ? setP1Subs : phase === 2 ? setP2Subs : setP3Subs;
+      const setter =
+        phase === 1 ? setP1Subs : phase === 2 ? setP2Subs : setP3Subs;
       setter((prev) => ({
         ...prev,
-        [teamId]: { ...prev[teamId], status: "changes_requested", feedback: comment },
+        [teamId]: {
+          ...prev[teamId],
+          status: "changes_requested",
+          feedback: comment,
+        },
       }));
-      toast.success("Feedback sent to student!");
+      toast.success("Feedback sent to team.");
     } catch (err) {
       toast.error(err.message);
     } finally {
@@ -112,36 +262,53 @@ export default function FacultyDashboard() {
 
   const handleApproveP2 = async (teamId) => {
     const score = Number(marksMap[teamId]);
-    if (marksMap[teamId] === undefined || marksMap[teamId] === "" || score < 0 || score > 20) {
-      toast.error("0 se 20 ke beech valid marks daalo!");
+    if (
+      marksMap[teamId] === undefined ||
+      marksMap[teamId] === "" ||
+      score < 0 ||
+      score > 20
+    ) {
+      toast.error("Enter valid marks between 0 and 20.");
       return;
     }
 
     setBusyId(teamId);
     try {
-      await updateDoc(doc(db, "submissions", `${teamId}_p2`), {
-        status: "approved",
-        marks: score,
-        feedback: feedbackMap[teamId]?.trim() || "Mid-Eval approved! Proceed to Final Report.",
-      });
-      await updateDoc(doc(db, "teams", teamId), {
-        currentPhase: 3,
-        midEvalMarks: score,
-      });
+      await Promise.all([
+        setDoc(
+          doc(db, "grades", teamId),
+          {
+            teamId,
+            midEvalMarks: score,
+            updatedBy: user.uid,
+            updatedAt: new Date().toISOString(),
+          },
+          { merge: true }
+        ),
+        updateDoc(doc(db, "submissions", `${teamId}_p2`), {
+          status: "approved",
+          feedback:
+            feedbackMap[teamId]?.trim() ||
+            "Mid-Eval approved! Proceed to Final Report.",
+        }),
+        updateDoc(doc(db, "teams", teamId), {
+          currentPhase: 3,
+        }),
+      ]);
 
+      setGradesMap((prev) => ({
+        ...prev,
+        [teamId]: { ...(prev[teamId] || {}), midEvalMarks: score },
+      }));
       setTeams((prev) =>
-        prev.map((t) =>
-          t.teamId === teamId
-            ? { ...t, currentPhase: 3, midEvalMarks: score }
-            : t
-        )
+        prev.map((t) => (t.teamId === teamId ? { ...t, currentPhase: 3 } : t))
       );
       setP2Subs((prev) => ({
         ...prev,
-        [teamId]: { ...prev[teamId], status: "approved", marks: score },
+        [teamId]: { ...prev[teamId], status: "approved" },
       }));
       setMarksMap((prev) => ({ ...prev, [teamId]: "" }));
-      toast.success("Phase 2 Approved! Phase 3 unlocked.");
+      toast.success("Phase 2 approved! Marks saved privately.");
     } catch (err) {
       toast.error(err.message);
     } finally {
@@ -151,35 +318,52 @@ export default function FacultyDashboard() {
 
   const handleApproveP3 = async (teamId) => {
     const score = Number(marksMap[teamId]);
-    if (marksMap[teamId] === undefined || marksMap[teamId] === "" || score < 0 || score > 50) {
-      toast.error("0 se 50 ke beech valid final marks daalo!");
+    if (
+      marksMap[teamId] === undefined ||
+      marksMap[teamId] === "" ||
+      score < 0 ||
+      score > 50
+    ) {
+      toast.error("Enter valid final marks between 0 and 50.");
       return;
     }
 
     setBusyId(teamId);
     try {
-      await updateDoc(doc(db, "submissions", `${teamId}_p3`), {
-        status: "approved",
-        marks: score,
-        feedback: feedbackMap[teamId]?.trim() || "Final evaluation complete!",
-      });
-      await updateDoc(doc(db, "teams", teamId), {
-        finalMarks: score,
-        status: "completed",
-      });
+      await Promise.all([
+        setDoc(
+          doc(db, "grades", teamId),
+          {
+            teamId,
+            finalMarks: score,
+            updatedBy: user.uid,
+            updatedAt: new Date().toISOString(),
+          },
+          { merge: true }
+        ),
+        updateDoc(doc(db, "submissions", `${teamId}_p3`), {
+          status: "approved",
+          feedback: feedbackMap[teamId]?.trim() || "Final evaluation complete!",
+        }),
+        updateDoc(doc(db, "teams", teamId), {
+          status: "completed",
+        }),
+      ]);
 
+      setGradesMap((prev) => ({
+        ...prev,
+        [teamId]: { ...(prev[teamId] || {}), finalMarks: score },
+      }));
       setTeams((prev) =>
         prev.map((t) =>
-          t.teamId === teamId
-            ? { ...t, finalMarks: score, status: "completed" }
-            : t
+          t.teamId === teamId ? { ...t, status: "completed" } : t
         )
       );
       setP3Subs((prev) => ({
         ...prev,
-        [teamId]: { ...prev[teamId], status: "approved", marks: score },
+        [teamId]: { ...prev[teamId], status: "approved" },
       }));
-      toast.success("Final Report Approved! PBL Completed.");
+      toast.success("Final evaluation completed & marks locked!");
     } catch (err) {
       toast.error(err.message);
     } finally {
@@ -187,85 +371,406 @@ export default function FacultyDashboard() {
     }
   };
 
+  const startEditMarks = (teamId) => {
+    const g = gradesMap[teamId] || {};
+    setEditingMarksTeamId(teamId);
+    setEditMid(String(g.midEvalMarks ?? 0));
+    setEditFinal(String(g.finalMarks ?? 0));
+  };
+
+  const handleSaveEditedMarks = async (teamId) => {
+    const mid = Number(editMid);
+    const fin = Number(editFinal);
+    if (editMid === "" || mid < 0 || mid > 20) {
+      toast.error("Mid-Eval marks must be between 0 and 20.");
+      return;
+    }
+    if (editFinal === "" || fin < 0 || fin > 50) {
+      toast.error("Final marks must be between 0 and 50.");
+      return;
+    }
+
+    setBusyId(teamId);
+    try {
+      await setDoc(
+        doc(db, "grades", teamId),
+        {
+          teamId,
+          midEvalMarks: mid,
+          finalMarks: fin,
+          updatedBy: user.uid,
+          updatedAt: new Date().toISOString(),
+        },
+        { merge: true }
+      );
+      setGradesMap((prev) => ({
+        ...prev,
+        [teamId]: { ...(prev[teamId] || {}), midEvalMarks: mid, finalMarks: fin },
+      }));
+      setEditingMarksTeamId(null);
+      toast.success("Marks updated.");
+    } catch (err) {
+      toast.error(err.message);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const formatTime = (iso) => {
+    if (!iso) return "";
+    return new Date(iso).toLocaleString("en-IN", {
+      day: "numeric",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  };
+
   if (loading) {
     return (
-      <div className="min-h-screen bg-slate-950 text-slate-400 flex items-center justify-center">
-        Loading faculty panel...
+      <div className="min-h-screen bg-[#fafafa] text-zinc-500 text-sm flex items-center justify-center">
+        Loading assigned teams...
       </div>
     );
   }
 
+  const myStartedSubjects = pblSubjects.filter((s) =>
+    allowedSubjects.includes(s.name)
+  );
+
+  const counts = {
+    all: teams.length,
+    review: teams.filter((t) => getTeamState(t) === "review").length,
+    waiting: teams.filter((t) => getTeamState(t) === "waiting").length,
+    completed: teams.filter((t) => getTeamState(t) === "completed").length,
+  };
+
+  const q = searchQuery.trim().toLowerCase();
+  const visibleTeams = teams
+    .filter((team) => {
+      if (filterTab !== "all" && getTeamState(team) !== filterTab) return false;
+      if (!q) return true;
+      const detailsText = (team.memberDetails || [])
+        .map(
+          (m) => `${m.name} ${m.classRollNo} ${m.studentId} ${m.universityRollNo}`
+        )
+        .join(" ");
+      const haystack = `${team.name} ${team.subject || ""} ${(
+        team.memberNames || []
+      ).join(" ")} ${detailsText}`.toLowerCase();
+      return haystack.includes(q);
+    })
+    .sort((a, b) => {
+      const order = { review: 0, waiting: 1, completed: 2 };
+      return order[getTeamState(a)] - order[getTeamState(b)];
+    });
+
+  const renderQuickChips = (teamId) => (
+    <div className="flex flex-wrap gap-1.5">
+      {QUICK_FEEDBACK.map((chip) => (
+        <button
+          key={chip}
+          type="button"
+          onClick={() =>
+            setFeedbackMap((prev) => ({
+              ...prev,
+              [teamId]: chip,
+            }))
+          }
+          className="px-2.5 py-1 rounded-md text-[11px] bg-zinc-50 text-zinc-600 border border-zinc-200 hover:border-zinc-400 hover:text-zinc-900 transition cursor-pointer"
+        >
+          + {chip}
+        </button>
+      ))}
+    </div>
+  );
+
   return (
-    <div className="min-h-screen bg-slate-950 text-white p-6">
-      <div className="max-w-5xl mx-auto space-y-6">
-        <header className="flex items-center justify-between p-4 rounded-2xl bg-slate-900 border border-slate-800">
+    <div className="min-h-screen bg-[#fafafa] text-zinc-900">
+      <nav className="sticky top-0 z-20 bg-white/85 backdrop-blur border-b border-zinc-200">
+        <div className="max-w-5xl mx-auto px-6 h-16 flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
+            <div className="h-7 w-7 rounded-md bg-zinc-900 text-white flex items-center justify-center font-bold text-xs">
+              P
+            </div>
+            <span className="font-semibold tracking-tight text-zinc-900">
+              PBL Portal
+            </span>
+            <span className="hidden sm:inline-block ml-1 px-2 py-0.5 rounded text-[11px] font-medium bg-blue-50 text-blue-700 border border-blue-200">
+              Faculty
+            </span>
+          </div>
+
+          <div className="flex items-center gap-4">
+            <span className="text-sm text-zinc-600 hidden sm:inline">
+              {userData?.name}
+            </span>
+            <button
+              onClick={() => signOut(auth)}
+              className="px-3 py-1.5 rounded-lg text-xs font-medium text-zinc-700 bg-white border border-zinc-300 hover:bg-zinc-50 transition cursor-pointer"
+            >
+              Sign out
+            </button>
+          </div>
+        </div>
+      </nav>
+
+      <main className="max-w-5xl mx-auto px-6 py-8 space-y-6">
+        <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
-            <h1 className="text-xl font-bold text-indigo-400">
-              PBL Faculty Panel
+            <h1 className="text-2xl font-semibold tracking-tight text-zinc-900">
+              Mentored Teams
             </h1>
-            <p className="text-sm text-slate-400">
-              Welcome, {userData?.name} | Assigned Teams: {teams.length}
+            <p className="text-sm text-zinc-500 mt-1">
+              Pending reviews stay pinned at the top. Search by name, roll no, or subject.
             </p>
           </div>
-          <button
-            onClick={() => signOut(auth)}
-            className="px-4 py-2 rounded-lg bg-slate-800 hover:bg-rose-600 text-sm font-medium transition"
-          >
-            Logout
-          </button>
-        </header>
+        </div>
 
-        {teams.length === 0 ? (
-          <div className="p-10 rounded-2xl bg-slate-900 border border-slate-800 text-center text-slate-400">
-            Abhi tak Admin ne aapko koi team assign nahi ki hai.
+        {/* Start / Manage Subject PBL Panel (Admin-assigned subjects only) */}
+        <div className="card-clean p-5 rounded-xl space-y-4">
+          <div>
+            <h2 className="text-sm font-semibold text-zinc-900">
+              Start / Manage Subject PBL
+            </h2>
+            <p className="text-xs text-zinc-500 mt-0.5">
+              You can only start or pause subjects assigned to you by the Admin.
+            </p>
+          </div>
+
+          {allowedSubjects.length === 0 ? (
+            <div className="px-3.5 py-2.5 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-800">
+              Admin has not assigned any subjects to your account yet. Once assigned under{" "}
+              <strong>Faculty subjects &amp; load</strong>, they will appear here.
+            </div>
+          ) : (
+            <form
+              onSubmit={handleStartSubjectPbl}
+              className="flex flex-wrap items-end gap-3"
+            >
+              <div className="space-y-1 flex-1 min-w-[180px]">
+                <label className="block text-xs font-medium text-zinc-700">
+                  Assigned subject
+                </label>
+                <select
+                  value={newSubjectName}
+                  onChange={(e) => setNewSubjectName(e.target.value)}
+                  required
+                  className="input-clean w-full px-3 py-2 rounded-lg text-xs cursor-pointer"
+                >
+                  {allowedSubjects.map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="space-y-1">
+                <label className="block text-xs font-medium text-zinc-700">
+                  Start date
+                </label>
+                <input
+                  type="date"
+                  value={startDate}
+                  onChange={(e) => setStartDate(e.target.value)}
+                  required
+                  className="input-clean px-3 py-2 rounded-lg text-xs"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={savingSubject}
+                className="btn-primary px-4 py-2 rounded-lg text-xs disabled:opacity-50 cursor-pointer"
+              >
+                {savingSubject ? "Starting..." : "Start PBL"}
+              </button>
+            </form>
+          )}
+
+          {myStartedSubjects.length > 0 && (
+            <div className="flex flex-wrap gap-2 pt-2 border-t border-zinc-100">
+              {myStartedSubjects.map((sub) => (
+                <div
+                  key={sub.id}
+                  className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-zinc-50 border border-zinc-200 text-xs"
+                >
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      sub.isActive ? "bg-emerald-500" : "bg-zinc-400"
+                    }`}
+                  />
+                  <span className="font-medium text-zinc-900">{sub.name}</span>
+                  <span className="text-[11px] text-zinc-500 font-mono">
+                    {sub.startDate}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleToggleSubject(sub)}
+                    className="ml-1 text-[11px] font-medium underline text-zinc-700 hover:text-zinc-900 cursor-pointer"
+                  >
+                    {sub.isActive ? "Pause" : "Resume"}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Filter Tabs + Search */}
+        {teams.length > 0 && (
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                { id: "all", label: "All" },
+                { id: "review", label: "Needs Review" },
+                { id: "waiting", label: "Waiting" },
+                { id: "completed", label: "Completed" },
+              ].map((tab) => {
+                const active = filterTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    onClick={() => setFilterTab(tab.id)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition cursor-pointer ${
+                      active
+                        ? "bg-zinc-900 text-white border-zinc-900"
+                        : "bg-white text-zinc-600 border-zinc-200 hover:border-zinc-300"
+                    }`}
+                  >
+                    {tab.label} ({counts[tab.id]})
+                  </button>
+                );
+              })}
+            </div>
+
+            <input
+              type="text"
+              placeholder="Search team, student, roll no..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="input-clean w-full sm:w-64 px-3.5 py-2 rounded-lg text-xs"
+            />
+          </div>
+        )}
+
+        {visibleTeams.length === 0 ? (
+          <div className="card-clean p-12 rounded-xl text-center text-sm text-zinc-500">
+            {teams.length === 0
+              ? "No teams have been assigned to you yet."
+              : "No teams match your current filter or search."}
           </div>
         ) : (
           <div className="space-y-4">
-            {teams.map((team) => {
+            {visibleTeams.map((team) => {
               const s1 = p1Subs[team.teamId];
               const s2 = p2Subs[team.teamId];
               const s3 = p3Subs[team.teamId];
+              const g = gradesMap[team.teamId] || {};
+              const details = team.memberDetails || [];
+              const state = getTeamState(team);
+
               return (
                 <div
                   key={team.teamId}
-                  className="p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-4"
+                  className={`card-clean p-6 rounded-xl space-y-4 ${
+                    state === "review" ? "border-blue-300/80" : ""
+                  }`}
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <h2 className="text-xl font-bold">{team.name}</h2>
-                      <p className="text-sm text-slate-400">
-                        Members: {team.memberNames?.join(", ")}
-                      </p>
+                  {/* Header with full Student IDs */}
+                  <div className="flex flex-wrap items-start justify-between gap-3 pb-4 border-b border-zinc-100">
+                    <div className="space-y-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="text-lg font-semibold text-zinc-900">
+                          {team.name}
+                        </h2>
+                        <span className="px-2 py-0.5 rounded-md text-[11px] font-medium bg-zinc-100 text-zinc-700 border border-zinc-200">
+                          {team.subject || "General"}
+                        </span>
+                        {team.course && (
+                          <span className="text-[11px] text-zinc-500">
+                            {team.course} · {team.year} Yr · Sec {team.section}
+                          </span>
+                        )}
+                      </div>
+
+                      {details.length > 0 ? (
+                        <div className="flex flex-wrap gap-1.5">
+                          {details.map((m) => (
+                            <span
+                              key={m.uid}
+                              className="px-2.5 py-1 rounded-md text-[11px] bg-zinc-50 border border-zinc-200 text-zinc-700"
+                            >
+                              <strong className="text-zinc-900">{m.name}</strong>{" "}
+                              <span className="font-mono text-zinc-500">
+                                (C:{m.classRollNo} · U:{m.universityRollNo})
+                              </span>
+                            </span>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="text-xs text-zinc-500">
+                          Members ({team.members?.length || 0}/4):{" "}
+                          {team.memberNames?.join(", ")}
+                        </p>
+                      )}
                     </div>
-                    <span className="px-3 py-1 rounded-full text-xs font-medium bg-indigo-950 text-indigo-300 border border-indigo-800">
-                      {team.status === "completed" ? "Completed" : `Phase ${team.currentPhase}`}
+
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full text-xs font-medium border shrink-0 ${
+                        team.status === "completed"
+                          ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                          : state === "review"
+                          ? "bg-amber-50 text-amber-800 border-amber-200"
+                          : "bg-blue-50 text-blue-700 border-blue-200"
+                      }`}
+                    >
+                      {team.status === "completed"
+                        ? "Completed"
+                        : state === "review"
+                        ? `Phase ${team.currentPhase} · Needs Review`
+                        : `Phase ${team.currentPhase} · Waiting`}
                     </span>
                   </div>
 
-                  {/* Phase 1 Review Card */}
-                  {team.currentPhase === 1 && (
-                    !s1 ? (
-                      <p className="text-sm text-amber-400">
-                        Is team ne abhi Phase 1 Proposal submit nahi kiya hai.
+                  {/* Phase 1 Review */}
+                  {team.currentPhase === 1 &&
+                    (!s1 ? (
+                      <p className="text-sm text-zinc-500">
+                        Waiting for Phase 1 proposal submission.
                       </p>
                     ) : (
-                      <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-3">
-                        <div className="flex items-center justify-between">
-                          <h3 className="font-semibold text-indigo-300">
-                            Phase 1: {s1.title}
-                          </h3>
-                          <span className="px-2.5 py-0.5 rounded-full text-xs uppercase border bg-amber-950 text-amber-300 border-amber-700">
-                            {s1.status}
+                      <div className="space-y-3">
+                        <div className="flex items-start justify-between gap-4">
+                          <div>
+                            <h3 className="text-sm font-semibold text-zinc-900">
+                              Phase 1: {s1.title}
+                            </h3>
+                            <p className="text-sm text-zinc-600 mt-1">
+                              {s1.problem}
+                            </p>
+                            <p className="text-xs text-zinc-500 mt-2">
+                              <span className="font-medium text-zinc-700">
+                                Tech stack:
+                              </span>{" "}
+                              {s1.techStack}
+                              {s1.submittedAt && (
+                                <span className="ml-3 text-zinc-400">
+                                  · Submitted {formatTime(s1.submittedAt)}
+                                </span>
+                              )}
+                            </p>
+                          </div>
+                          <span className="shrink-0 px-2 py-0.5 rounded-full text-[11px] font-medium capitalize bg-amber-50 text-amber-700 border border-amber-200">
+                            {s1.status.replace("_", " ")}
                           </span>
                         </div>
-                        <p className="text-sm text-slate-300">{s1.problem}</p>
-                        <p className="text-xs text-slate-400">
-                          <strong>Tech Stack:</strong> {s1.techStack}
-                        </p>
 
+                        {renderQuickChips(team.teamId)}
                         <textarea
                           rows="2"
-                          placeholder="Optional comment ya required feedback..."
+                          placeholder="Optional approval note or required feedback..."
                           value={feedbackMap[team.teamId] || ""}
                           onChange={(e) =>
                             setFeedbackMap((prev) => ({
@@ -273,60 +778,70 @@ export default function FacultyDashboard() {
                               [team.teamId]: e.target.value,
                             }))
                           }
-                          className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-sm outline-none focus:border-indigo-500"
+                          className="input-clean w-full px-3.5 py-2.5 rounded-lg text-sm"
                         />
-                        <div className="flex gap-3">
+                        <div className="flex flex-wrap gap-2.5">
                           <button
                             onClick={() => handleApproveP1(team.teamId)}
                             disabled={busyId === team.teamId}
-                            className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-sm font-semibold disabled:opacity-50"
+                            className="btn-primary px-4 py-2 rounded-lg text-xs disabled:opacity-50 cursor-pointer"
                           >
-                            Approve & Unlock Phase 2
+                            Approve &amp; unlock Phase 2
                           </button>
                           <button
                             onClick={() => handleRequestChanges(team.teamId, 1)}
                             disabled={busyId === team.teamId}
-                            className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-sm font-semibold disabled:opacity-50"
+                            className="px-4 py-2 rounded-lg text-xs font-medium text-rose-700 bg-rose-50 border border-rose-200 hover:bg-rose-100 transition disabled:opacity-50 cursor-pointer"
                           >
-                            Request Changes
+                            Request changes
                           </button>
                         </div>
                       </div>
-                    )
-                  )}
+                    ))}
 
-                  {/* Phase 2 Review Card */}
-                  {team.currentPhase === 2 && (
-                    !s2 ? (
-                      <p className="text-sm text-amber-400">
-                        Phase 1 approved! Abhi team ne Phase 2 Mid-Eval submit nahi kiya hai.
+                  {/* Phase 2 Review */}
+                  {team.currentPhase === 2 &&
+                    (!s2 ? (
+                      <p className="text-sm text-zinc-500">
+                        Phase 1 approved. Waiting for Phase 2 mid-eval submission.
                       </p>
                     ) : (
-                      <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-3">
-                        <div className="flex items-center justify-between">
-                          <h3 className="font-semibold text-indigo-300">
-                            Phase 2: Mid-Evaluation
-                          </h3>
-                          <span className="px-2.5 py-0.5 rounded-full text-xs uppercase border bg-amber-950 text-amber-300 border-amber-700">
-                            {s2.status}
+                      <div className="space-y-3">
+                        <div className="flex items-start justify-between gap-4">
+                          <div className="space-y-1.5">
+                            <h3 className="text-sm font-semibold text-zinc-900">
+                              Phase 2: Mid-Evaluation
+                            </h3>
+                            <p className="text-sm text-zinc-600">
+                              {s2.progressNote}
+                            </p>
+                            <div className="flex flex-wrap items-center gap-3 text-xs">
+                              <a
+                                href={s2.repoUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="font-medium text-blue-700 hover:underline"
+                              >
+                                Open submitted repository / link ↗
+                              </a>
+                              {s2.submittedAt && (
+                                <span className="text-zinc-400">
+                                  Submitted {formatTime(s2.submittedAt)}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          <span className="shrink-0 px-2 py-0.5 rounded-full text-[11px] font-medium capitalize bg-amber-50 text-amber-700 border border-amber-200">
+                            {s2.status.replace("_", " ")}
                           </span>
                         </div>
-                        <p className="text-sm text-slate-300">{s2.progressNote}</p>
-                        <a
-                          href={s2.repoUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-block text-sm text-indigo-400 hover:underline"
-                        >
-                          Open Submitted Repo / Link →
-                        </a>
 
-                        <div className="pt-3 border-t border-slate-800 space-y-3">
+                        <div className="pt-2 space-y-3">
                           <input
                             type="number"
                             min="0"
                             max="20"
-                            placeholder="Mid-Eval Marks (out of 20)"
+                            placeholder="Mid-Eval marks (0–20)"
                             value={marksMap[team.teamId] ?? ""}
                             onChange={(e) =>
                               setMarksMap((prev) => ({
@@ -334,11 +849,12 @@ export default function FacultyDashboard() {
                                 [team.teamId]: e.target.value,
                               }))
                             }
-                            className="w-56 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-sm outline-none focus:border-indigo-500"
+                            className="input-clean w-48 px-3.5 py-2 rounded-lg text-sm"
                           />
+                          {renderQuickChips(team.teamId)}
                           <textarea
                             rows="2"
-                            placeholder="Optional comment ya required feedback..."
+                            placeholder="Optional note or required feedback..."
                             value={feedbackMap[team.teamId] || ""}
                             onChange={(e) =>
                               setFeedbackMap((prev) => ({
@@ -346,61 +862,75 @@ export default function FacultyDashboard() {
                                 [team.teamId]: e.target.value,
                               }))
                             }
-                            className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-sm outline-none focus:border-indigo-500"
+                            className="input-clean w-full px-3.5 py-2.5 rounded-lg text-sm"
                           />
-                          <div className="flex gap-3">
+                          <div className="flex flex-wrap gap-2.5">
                             <button
                               onClick={() => handleApproveP2(team.teamId)}
                               disabled={busyId === team.teamId}
-                              className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-sm font-semibold disabled:opacity-50"
+                              className="btn-primary px-4 py-2 rounded-lg text-xs disabled:opacity-50 cursor-pointer"
                             >
-                              Approve & Unlock Phase 3
+                              Approve &amp; unlock Phase 3
                             </button>
                             <button
-                              onClick={() => handleRequestChanges(team.teamId, 2)}
+                              onClick={() =>
+                                handleRequestChanges(team.teamId, 2)
+                              }
                               disabled={busyId === team.teamId}
-                              className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-sm font-semibold disabled:opacity-50"
+                              className="px-4 py-2 rounded-lg text-xs font-medium text-rose-700 bg-rose-50 border border-rose-200 hover:bg-rose-100 transition disabled:opacity-50 cursor-pointer"
                             >
-                              Request Changes
+                              Request changes
                             </button>
                           </div>
                         </div>
                       </div>
-                    )
-                  )}
+                    ))}
 
-                  {/* Phase 3 Review Card */}
-                  {team.currentPhase === 3 && team.status !== "completed" && (
-                    !s3 ? (
-                      <p className="text-sm text-amber-400">
-                        Mid-Eval Approved ({team.midEvalMarks ?? 0}/20). Waiting for Phase 3 Final Report!
+                  {/* Phase 3 Review */}
+                  {team.currentPhase === 3 &&
+                    team.status !== "completed" &&
+                    (!s3 ? (
+                      <p className="text-sm text-zinc-500">
+                        Mid-Eval approved ({g.midEvalMarks ?? 0}/20). Waiting
+                        for Phase 3 final report.
                       </p>
                     ) : (
-                      <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-3">
-                        <div className="flex items-center justify-between">
-                          <h3 className="font-semibold text-indigo-300">
-                            Phase 3: Final Report & Viva
-                          </h3>
-                          <span className="px-2.5 py-0.5 rounded-full text-xs uppercase border bg-amber-950 text-amber-300 border-amber-700">
-                            {s3.status}
+                      <div className="space-y-3">
+                        <div className="flex items-start justify-between gap-4">
+                          <div className="space-y-1.5">
+                            <h3 className="text-sm font-semibold text-zinc-900">
+                              Phase 3: Final Report &amp; Viva
+                            </h3>
+                            <p className="text-sm text-zinc-600">
+                              {s3.finalSummary}
+                            </p>
+                            <div className="flex flex-wrap items-center gap-3 text-xs">
+                              <a
+                                href={s3.reportUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="font-medium text-blue-700 hover:underline"
+                              >
+                                Open final report PDF ↗
+                              </a>
+                              {s3.submittedAt && (
+                                <span className="text-zinc-400">
+                                  Submitted {formatTime(s3.submittedAt)}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          <span className="shrink-0 px-2 py-0.5 rounded-full text-[11px] font-medium capitalize bg-amber-50 text-amber-700 border border-amber-200">
+                            {s3.status.replace("_", " ")}
                           </span>
                         </div>
-                        <p className="text-sm text-slate-300">{s3.finalSummary}</p>
-                        <a
-                          href={s3.reportUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-block text-sm text-indigo-400 hover:underline"
-                        >
-                          Open Final Report PDF →
-                        </a>
 
-                        <div className="pt-3 border-t border-slate-800 space-y-3">
+                        <div className="pt-2 space-y-3">
                           <input
                             type="number"
                             min="0"
                             max="50"
-                            placeholder="Final Marks (out of 50)"
+                            placeholder="Final marks (0–50)"
                             value={marksMap[team.teamId] ?? ""}
                             onChange={(e) =>
                               setMarksMap((prev) => ({
@@ -408,11 +938,12 @@ export default function FacultyDashboard() {
                                 [team.teamId]: e.target.value,
                               }))
                             }
-                            className="w-56 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-sm outline-none focus:border-indigo-500"
+                            className="input-clean w-48 px-3.5 py-2 rounded-lg text-sm"
                           />
+                          {renderQuickChips(team.teamId)}
                           <textarea
                             rows="2"
-                            placeholder="Optional comment ya required feedback..."
+                            placeholder="Optional note or required feedback..."
                             value={feedbackMap[team.teamId] || ""}
                             onChange={(e) =>
                               setFeedbackMap((prev) => ({
@@ -420,35 +951,90 @@ export default function FacultyDashboard() {
                                 [team.teamId]: e.target.value,
                               }))
                             }
-                            className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-sm outline-none focus:border-indigo-500"
+                            className="input-clean w-full px-3.5 py-2.5 rounded-lg text-sm"
                           />
-                          <div className="flex gap-3">
+                          <div className="flex flex-wrap gap-2.5">
                             <button
                               onClick={() => handleApproveP3(team.teamId)}
                               disabled={busyId === team.teamId}
-                              className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-sm font-semibold disabled:opacity-50"
+                              className="btn-primary px-4 py-2 rounded-lg text-xs disabled:opacity-50 cursor-pointer"
                             >
-                              Complete & Submit Final Marks
+                              Complete &amp; save final marks
                             </button>
                             <button
-                              onClick={() => handleRequestChanges(team.teamId, 3)}
+                              onClick={() =>
+                                handleRequestChanges(team.teamId, 3)
+                              }
                               disabled={busyId === team.teamId}
-                              className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-sm font-semibold disabled:opacity-50"
+                              className="px-4 py-2 rounded-lg text-xs font-medium text-rose-700 bg-rose-50 border border-rose-200 hover:bg-rose-100 transition disabled:opacity-50 cursor-pointer"
                             >
-                              Request Changes
+                              Request changes
                             </button>
                           </div>
                         </div>
                       </div>
-                    )
-                  )}
+                    ))}
 
-                  {/* Completed */}
+                  {/* Completed with inline Edit Marks */}
                   {team.status === "completed" && (
-                    <div className="p-4 rounded-xl bg-emerald-950/30 border border-emerald-800 text-sm text-emerald-300">
-                      Completed! Mid-Eval: <strong>{team.midEvalMarks ?? 0}/20</strong> | Final:{" "}
-                      <strong>{team.finalMarks ?? 0}/50</strong> | Total:{" "}
-                      <strong>{(team.midEvalMarks ?? 0) + (team.finalMarks ?? 0)}/70</strong>
+                    <div className="p-4 rounded-lg bg-emerald-50/70 border border-emerald-200 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-emerald-900">
+                        <span className="font-medium">Evaluation complete</span>
+                        <div className="flex items-center gap-3">
+                          <span className="font-mono text-xs">
+                            Mid: <strong>{g.midEvalMarks ?? 0}/20</strong> ·
+                            Final: <strong>{g.finalMarks ?? 0}/50</strong> ·
+                            Total:{" "}
+                            <strong>
+                              {(g.midEvalMarks ?? 0) + (g.finalMarks ?? 0)}/70
+                            </strong>
+                          </span>
+                          {editingMarksTeamId !== team.teamId && (
+                            <button
+                              onClick={() => startEditMarks(team.teamId)}
+                              className="px-2.5 py-1 rounded-md text-xs font-medium bg-white border border-emerald-300 text-emerald-800 hover:bg-emerald-100 transition cursor-pointer"
+                            >
+                              Edit marks
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {editingMarksTeamId === team.teamId && (
+                        <div className="flex flex-wrap items-center gap-2.5 pt-2 border-t border-emerald-200">
+                          <input
+                            type="number"
+                            min="0"
+                            max="20"
+                            value={editMid}
+                            onChange={(e) => setEditMid(e.target.value)}
+                            placeholder="Mid (0–20)"
+                            className="input-clean w-28 px-3 py-1.5 rounded-lg text-xs"
+                          />
+                          <input
+                            type="number"
+                            min="0"
+                            max="50"
+                            value={editFinal}
+                            onChange={(e) => setEditFinal(e.target.value)}
+                            placeholder="Final (0–50)"
+                            className="input-clean w-28 px-3 py-1.5 rounded-lg text-xs"
+                          />
+                          <button
+                            onClick={() => handleSaveEditedMarks(team.teamId)}
+                            disabled={busyId === team.teamId}
+                            className="btn-primary px-3 py-1.5 rounded-lg text-xs disabled:opacity-50 cursor-pointer"
+                          >
+                            Save
+                          </button>
+                          <button
+                            onClick={() => setEditingMarksTeamId(null)}
+                            className="px-3 py-1.5 rounded-lg text-xs bg-white border border-zinc-300 text-zinc-700 cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -456,7 +1042,7 @@ export default function FacultyDashboard() {
             })}
           </div>
         )}
-      </div>
+      </main>
     </div>
   );
 }

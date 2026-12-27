@@ -9,9 +9,9 @@ function AppContent() {
   const { user, userData } = useAuth();
 
   if (!user) return <Login />;
-  if (!userData) {
+ if (!userData) {
     return (
-      <div className="min-h-screen bg-slate-950 text-slate-400 flex items-center justify-center">
+      <div className="min-h-screen bg-[#fafafa] text-zinc-500 text-sm flex items-center justify-center">
         Loading profile...
       </div>
     );
