@@ -1,6 +1,6 @@
 # Dhrona — PBL Portal
 
-[![Live Demo](https://img.shields.io/badge/Live%20Demo-Visit%20Portal-ff4500?style=for-the-badge)](https://dhrona.xyz)
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-Visit%20Portal-ff4500?style=for-the-badge)](https://dhrona-teal.vercel.app/)
 
 **Live URL:** [https://dhrona-teal.vercel.app/](https://dhrona-teal.vercel.app/)
 
