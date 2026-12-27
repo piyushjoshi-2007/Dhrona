@@ -6,6 +6,7 @@ import {
 import { doc, setDoc } from "firebase/firestore";
 import { auth, db } from "../firebase/config";
 import LightParticles from "../components/LightParticles";
+import BrandLogo from "../components/BrandLogo";
 import toast from "react-hot-toast";
 
 const COURSE_OPTIONS = [
@@ -82,7 +83,7 @@ export default function Login() {
         toast.success(
           signupType === "faculty"
             ? "Account created! Waiting for coordinator approval."
-            : "Account ban gaya bhai!"
+            : "Account created successfully!"
         );
       } else {
         await signInWithEmailAndPassword(auth, email, password);
@@ -97,19 +98,12 @@ export default function Login() {
 
   return (
     <div className="min-h-screen grid lg:grid-cols-2 bg-[#fafafa] text-zinc-900">
-      {/* Left Column */}
+      {/* Left Column (Desktop) */}
       <div className="relative hidden lg:flex flex-col justify-between p-12 bg-[#f4f4f5] border-r border-zinc-200 overflow-hidden">
         <LightParticles />
 
         <div className="relative z-10 flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="h-8 w-8 rounded-md bg-zinc-900 text-white flex items-center justify-center font-bold text-sm shadow-sm">
-              P
-            </div>
-            <span className="font-semibold text-zinc-900 tracking-tight">
-              PBL Portal
-            </span>
-          </div>
+          <BrandLogo size="lg" />
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/80 backdrop-blur border border-zinc-200 text-[11px] font-medium text-zinc-600">
             <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
             Academic Session 2026–27
@@ -170,21 +164,14 @@ export default function Login() {
         </div>
       </div>
 
-      {/* Right Column */}
+      {/* Right Column (Form) */}
       <div className="relative flex items-center justify-center p-6 sm:p-10 overflow-y-auto">
         <div className="lg:hidden">
           <LightParticles />
         </div>
 
         <div className="relative z-10 w-full max-w-md py-4">
-          <div className="flex lg:hidden items-center gap-2 mb-6">
-            <div className="h-7 w-7 rounded-md bg-zinc-900 text-white flex items-center justify-center font-bold text-xs">
-              P
-            </div>
-            <span className="font-semibold text-zinc-900 tracking-tight">
-              PBL Portal
-            </span>
-          </div>
+          
 
           <h2 className="text-2xl font-semibold tracking-tight text-zinc-900">
             {isSignup

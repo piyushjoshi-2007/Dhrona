@@ -18,6 +18,7 @@ import { auth, db } from "../firebase/config";
 import { useAuth } from "../context/AuthContext";
 import ProfileCard from "../components/ProfileCard";
 import toast from "react-hot-toast";
+import BrandLogo from "../components/BrandLogo";
 
 export default function StudentDashboard() {
   const { user, userData, setUserData } = useAuth();
@@ -648,15 +649,10 @@ export default function StudentDashboard() {
       <nav className="sticky top-0 z-20 bg-white/85 backdrop-blur border-b border-zinc-200">
         <div className="max-w-5xl mx-auto px-6 h-16 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <div className="h-7 w-7 rounded-md bg-zinc-900 text-white flex items-center justify-center font-bold text-xs">
-              P
-            </div>
-            <span className="font-semibold tracking-tight text-zinc-900">
-              PBL Portal
-            </span>
-            <span className="hidden sm:inline-block ml-1 px-2 py-0.5 rounded text-[11px] font-medium bg-zinc-100 text-zinc-600 border border-zinc-200">
-              Student
-            </span>
+            <div className="hidden sm:flex items-center">
+            <BrandLogo badge="Student" />
+          </div>
+  
           </div>
 
           <div className="flex items-center gap-2.5">
@@ -791,8 +787,7 @@ export default function StudentDashboard() {
                   </label>
                   {activeSubjects.length === 0 ? (
                     <div className="px-3.5 py-2.5 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-800">
-                      Abhi kisi faculty ne PBL start nahi kiya hai. Jaise hi
-                      start hoga, subject yahan dikh jayega.
+                      No subjects are currently open for team creation. Subjects will appear here once faculty initiates the PBL cycle.
                     </div>
                   ) : (
                     <select

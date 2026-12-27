@@ -13,6 +13,7 @@ import {
 import { signOut } from "firebase/auth";
 import { auth, db } from "../firebase/config";
 import toast from "react-hot-toast";
+import BrandLogo from "../components/BrandLogo";
 
 const SUBJECT_OPTIONS = [
   "DBMS",
@@ -441,15 +442,9 @@ export default function AdminDashboard() {
       <nav className="sticky top-0 z-20 bg-white/85 backdrop-blur border-b border-zinc-200">
         <div className="max-w-6xl mx-auto px-6 h-16 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <div className="h-7 w-7 rounded-md bg-zinc-900 text-white flex items-center justify-center font-bold text-xs">
-              P
-            </div>
-            <span className="font-semibold tracking-tight text-zinc-900">
-              PBL Portal
-            </span>
-            <span className="hidden sm:inline-block ml-1 px-2 py-0.5 rounded text-[11px] font-medium bg-zinc-900 text-white">
-              Admin
-            </span>
+            <div className="hidden sm:flex items-center">
+            <BrandLogo badge="Admin" />
+          </div>
           </div>
 
           <button
@@ -629,7 +624,7 @@ export default function AdminDashboard() {
                       onClick={() => handleRevertToStudent(f)}
                       className="px-2.5 py-1 rounded-md text-[11px] font-medium text-rose-700 bg-rose-50 border border-rose-200 hover:bg-rose-100 transition cursor-pointer"
                     >
-                      Revert to Student
+                      Revert to user
                     </button>
                   </div>
                 ))}
