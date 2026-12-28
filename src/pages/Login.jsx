@@ -3,12 +3,15 @@ import {
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
   sendPasswordResetEmail,
+  sendEmailVerification,
 } from "firebase/auth";
 import { doc, setDoc } from "firebase/firestore";
 import { auth, db } from "../firebase/config";
 import LightParticles from "../components/LightParticles";
 import BrandLogo from "../components/BrandLogo";
 import toast from "react-hot-toast";
+
+const ALLOWED_DOMAINS = ["gehu.ac.in"];
 
 const COURSE_OPTIONS = [
   "B.Tech CSE",
@@ -148,9 +151,24 @@ export default function Login() {
       return;
     }
 
-    if (isSignup && password !== confirmPassword) {
-      toast.error("Passwords do not match. Please check and try again.");
-      return;
+    if (isSignup) {
+      // Domain lock applies ONLY to student signup; faculty & admin can use any email
+      if (signupType === "student") {
+        const domain = cleanEmail.split("@")[1] || "";
+        if (!ALLOWED_DOMAINS.includes(domain)) {
+          toast.error(
+            `Only official college emails (${ALLOWED_DOMAINS.map(
+              (d) => `@${d}`
+            ).join(" or ")}) are allowed for student signup.`
+          );
+          return;
+        }
+      }
+
+      if (password !== confirmPassword) {
+        toast.error("Passwords do not match. Please check and try again.");
+        return;
+      }
     }
 
     setBusy(true);
@@ -190,11 +208,21 @@ export default function Login() {
               };
 
         await setDoc(doc(db, "users", res.user.uid), profileData);
-        toast.success(
-          signupType === "faculty"
-            ? "Account created. Waiting for coordinator approval."
-            : "Account created successfully."
-        );
+
+        if (signupType === "student") {
+          try {
+            await sendEmailVerification(res.user);
+            toast.success(
+              "Account created! Check your @gehu.ac.in inbox to verify your email."
+            );
+          } catch {
+            toast.success(
+              "Account created! Click Resend on the next screen to verify your email."
+            );
+          }
+        } else {
+          toast.success("Account created. Waiting for coordinator approval.");
+        }
       } else {
         await signInWithEmailAndPassword(auth, cleanEmail, password);
         toast.success("Welcome back.");
@@ -292,11 +320,11 @@ export default function Login() {
           </h2>
           <p className="text-sm text-zinc-500 mt-1">
             {isReset
-              ? "Enter your registered college email and we will send you a password reset link."
+              ? "Enter your registered email and we will send you a password reset link."
               : isSignup
               ? signupType === "faculty"
                 ? "Register once. The coordinator will verify and enable faculty access."
-                : "Fill in your verified academic details once for all PBLs."
+                : "Use your official @gehu.ac.in email and academic details."
               : "Sign in to access your project workspace."}
           </p>
 
@@ -468,11 +496,17 @@ export default function Login() {
 
             <div className="space-y-1">
               <label className="block text-xs font-medium text-zinc-700">
-                College email
+                {isSignup && signupType === "student"
+                  ? "Official college email"
+                  : "Email address"}
               </label>
               <input
                 type="email"
-                placeholder="name@college.edu.in"
+                placeholder={
+                  isSignup && signupType === "faculty"
+                    ? "name@gmail.com or college email"
+                    : `name@${ALLOWED_DOMAINS[0]}`
+                }
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 required
@@ -586,7 +620,7 @@ export default function Login() {
                 <button
                   type="button"
                   onClick={() => switchMode(isSignup ? "login" : "signup")}
-                  className="text-  zinc-900 font-medium underline underline-offset-4 hover:text-[orangered] cursor-pointer transition-colors"
+                  className="text-zinc-900 font-medium underline underline-offset-4 hover:text-[orangered] cursor-pointer transition-colors"
                 >
                   {isSignup ? "Sign in" : "Sign up"}
                 </button>
