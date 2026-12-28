@@ -586,7 +586,7 @@ export default function Login() {
                 <button
                   type="button"
                   onClick={() => switchMode(isSignup ? "login" : "signup")}
-                  className="text-zinc-900 font-medium underline underline-offset-4 hover:text-[orangered] cursor-pointer transition-colors"
+                  className="text-  zinc-900 font-medium underline underline-offset-4 hover:text-[orangered] cursor-pointer transition-colors"
                 >
                   {isSignup ? "Sign in" : "Sign up"}
                 </button>
