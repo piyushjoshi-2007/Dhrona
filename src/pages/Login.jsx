@@ -2,6 +2,7 @@ import { useState } from "react";
 import {
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
+  sendPasswordResetEmail,
 } from "firebase/auth";
 import { doc, setDoc } from "firebase/firestore";
 import { auth, db } from "../firebase/config";
@@ -28,8 +29,71 @@ const DEPT_OPTIONS = [
   "Other",
 ];
 
+const getFriendlyAuthError = (err) => {
+  const code = err?.code || "";
+  switch (code) {
+    case "auth/invalid-credential":
+    case "auth/wrong-password":
+    case "auth/user-not-found":
+      return "Invalid email or password. Please check and try again.";
+    case "auth/email-already-in-use":
+      return "This email is already registered. Please sign in instead.";
+    case "auth/invalid-email":
+      return "Please enter a valid email address.";
+    case "auth/weak-password":
+      return "Password is too weak. Use at least 6 characters.";
+    case "auth/too-many-requests":
+      return "Too many attempts. Please wait a moment and try again.";
+    case "auth/network-request-failed":
+      return "Network error. Please check your internet connection and try again.";
+    case "auth/user-disabled":
+      return "This account has been disabled. Please contact your coordinator.";
+    case "auth/missing-email":
+      return "Please enter your email address.";
+    default:
+      return err?.message || "Something went wrong. Please try again.";
+  }
+};
+
+function EyeIcon({ open }) {
+  if (open) {
+    return (
+      <svg
+        xmlns="http://www.w3.org/2000/svg"
+        className="h-4 w-4"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94" />
+        <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19" />
+        <path d="M14.12 14.12a3 3 0 1 1-4.24-4.24" />
+        <line x1="1" y1="1" x2="23" y2="23" />
+      </svg>
+    );
+  }
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      className="h-4 w-4"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+      <circle cx="12" cy="12" r="3" />
+    </svg>
+  );
+}
+
 export default function Login() {
-  const [isSignup, setIsSignup] = useState(false);
+  const [mode, setMode] = useState("login"); // login | signup | reset
   const [signupType, setSignupType] = useState("student"); // student | faculty
 
   const [name, setName] = useState("");
@@ -43,19 +107,65 @@ export default function Login() {
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [busy, setBusy] = useState(false);
+
+  const isSignup = mode === "signup";
+  const isReset = mode === "reset";
+
+  const switchMode = (nextMode) => {
+    setMode(nextMode);
+    setPassword("");
+    setConfirmPassword("");
+    setShowPassword(false);
+    setShowConfirmPassword(false);
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    const cleanEmail = email.trim().toLowerCase();
+
+    if (isReset) {
+      setBusy(true);
+      try {
+        await sendPasswordResetEmail(auth, cleanEmail);
+        toast.success(
+          "Password reset link sent! Please check your inbox and spam folder."
+        );
+        switchMode("login");
+      } catch (err) {
+        if (err?.code === "auth/user-not-found") {
+          toast.error("This email is not registered. Please sign up first.");
+          switchMode("signup");
+        } else {
+          toast.error(getFriendlyAuthError(err));
+        }
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+
+    if (isSignup && password !== confirmPassword) {
+      toast.error("Passwords do not match. Please check and try again.");
+      return;
+    }
+
     setBusy(true);
     try {
       if (isSignup) {
-        const res = await createUserWithEmailAndPassword(auth, email, password);
+        const res = await createUserWithEmailAndPassword(
+          auth,
+          cleanEmail,
+          password
+        );
 
         const baseUser = {
           uid: res.user.uid,
           name: name.trim(),
-          email: email.trim().toLowerCase(),
+          email: cleanEmail,
           role: "student", // Always locked to "student" for security
           requestedRole: signupType,
           createdAt: new Date().toISOString(),
@@ -82,15 +192,15 @@ export default function Login() {
         await setDoc(doc(db, "users", res.user.uid), profileData);
         toast.success(
           signupType === "faculty"
-            ? "Account created! Waiting for coordinator approval."
-            : "Account created successfully!"
+            ? "Account created. Waiting for coordinator approval."
+            : "Account created successfully."
         );
       } else {
-        await signInWithEmailAndPassword(auth, email, password);
-        toast.success("Welcome back!");
+        await signInWithEmailAndPassword(auth, cleanEmail, password);
+        toast.success("Welcome back.");
       }
     } catch (err) {
-      toast.error(err.message);
+      toast.error(getFriendlyAuthError(err));
     } finally {
       setBusy(false);
     }
@@ -98,7 +208,7 @@ export default function Login() {
 
   return (
     <div className="min-h-screen grid lg:grid-cols-2 bg-[#fafafa] text-zinc-900">
-      {/* Left Column (Desktop) */}
+      {/* Left Column (Desktop Only) */}
       <div className="relative hidden lg:flex flex-col justify-between p-12 bg-[#f4f4f5] border-r border-zinc-200 overflow-hidden">
         <LightParticles />
 
@@ -171,19 +281,21 @@ export default function Login() {
         </div>
 
         <div className="relative z-10 w-full max-w-md py-4">
-          
-
           <h2 className="text-2xl font-semibold tracking-tight text-zinc-900">
-            {isSignup
+            {isReset
+              ? "Reset password"
+              : isSignup
               ? signupType === "faculty"
                 ? "Faculty registration"
                 : "Create student account"
               : "Welcome back"}
           </h2>
           <p className="text-sm text-zinc-500 mt-1">
-            {isSignup
+            {isReset
+              ? "Enter your registered college email and we will send you a password reset link."
+              : isSignup
               ? signupType === "faculty"
-                ? "Register once. Coordinator will verify and enable faculty access."
+                ? "Register once. The coordinator will verify and enable faculty access."
                 : "Fill in your verified academic details once for all PBLs."
               : "Sign in to access your project workspace."}
           </p>
@@ -368,20 +480,74 @@ export default function Login() {
               />
             </div>
 
-            <div className="space-y-1">
-              <label className="block text-xs font-medium text-zinc-700">
-                Password
-              </label>
-              <input
-                type="password"
-                placeholder="Minimum 6 characters"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
-                minLength={6}
-                className="input-clean w-full px-3.5 py-2 rounded-lg text-sm"
-              />
-            </div>
+            {!isReset && (
+              <div className="space-y-1">
+                <div className="flex items-center justify-between">
+                  <label className="block text-xs font-medium text-zinc-700">
+                    Password
+                  </label>
+                  {!isSignup && (
+                    <button
+                      type="button"
+                      onClick={() => switchMode("reset")}
+                      className="text-xs font-medium text-zinc-500 hover:text-[orangered] cursor-pointer transition-colors"
+                    >
+                      Forgot password?
+                    </button>
+                  )}
+                </div>
+                <div className="relative">
+                  <input
+                    type={showPassword ? "text" : "password"}
+                    placeholder="Minimum 6 characters"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    required
+                    minLength={6}
+                    className="input-clean w-full px-3.5 py-2 pr-10 rounded-lg text-sm"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-700 p-1 cursor-pointer"
+                  >
+                    <EyeIcon open={showPassword} />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {isSignup && (
+              <div className="space-y-1">
+                <label className="block text-xs font-medium text-zinc-700">
+                  Confirm password
+                </label>
+                <div className="relative">
+                  <input
+                    type={showConfirmPassword ? "text" : "password"}
+                    placeholder="Re-enter your password"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    required
+                    minLength={6}
+                    className="input-clean w-full px-3.5 py-2 pr-10 rounded-lg text-sm"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowConfirmPassword((prev) => !prev)}
+                    aria-label={
+                      showConfirmPassword
+                        ? "Hide confirm password"
+                        : "Show confirm password"
+                    }
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-700 p-1 cursor-pointer"
+                  >
+                    <EyeIcon open={showConfirmPassword} />
+                  </button>
+                </div>
+              </div>
+            )}
 
             <button
               type="submit"
@@ -390,6 +556,8 @@ export default function Login() {
             >
               {busy
                 ? "Please wait..."
+                : isReset
+                ? "Send reset link"
                 : isSignup
                 ? signupType === "faculty"
                   ? "Request faculty account"
@@ -399,13 +567,31 @@ export default function Login() {
           </form>
 
           <p className="text-sm text-zinc-500 text-center mt-5">
-            {isSignup ? "Already have an account?" : "Don't have an account?"}{" "}
-            <button
-              onClick={() => setIsSignup(!isSignup)}
-              className="text-zinc-900 font-medium underline underline-offset-4 hover:text-blue-700 cursor-pointer transition-colors"
-            >
-              {isSignup ? "Sign in" : "Sign up"}
-            </button>
+            {isReset ? (
+              <>
+                Remembered your password?{" "}
+                <button
+                  type="button"
+                  onClick={() => switchMode("login")}
+                  className="text-zinc-900 font-medium underline underline-offset-4 hover:text-[orangered] cursor-pointer transition-colors"
+                >
+                  Back to sign in
+                </button>
+              </>
+            ) : (
+              <>
+                {isSignup
+                  ? "Already have an account?"
+                  : "Don't have an account?"}{" "}
+                <button
+                  type="button"
+                  onClick={() => switchMode(isSignup ? "login" : "signup")}
+                  className="text-zinc-900 font-medium underline underline-offset-4 hover:text-[orangered] cursor-pointer transition-colors"
+                >
+                  {isSignup ? "Sign in" : "Sign up"}
+                </button>
+              </>
+            )}
           </p>
         </div>
       </div>
