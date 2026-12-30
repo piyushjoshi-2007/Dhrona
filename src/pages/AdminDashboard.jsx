@@ -27,6 +27,36 @@ const SUBJECT_OPTIONS = [
   "Microprocessors",
 ];
 
+const csvEscape = (value) => {
+  const str = String(value ?? "");
+  return `"${str.replace(/"/g, '""').replace(/\r?\n/g, " ")}"`;
+};
+
+const getRubricMetrics = (gradeDoc) => {
+  const evaluations = gradeDoc?.evaluations || {};
+  const proposal = evaluations.proposal?.total ?? "";
+  const midEval = evaluations.midEval?.total ?? "";
+  const finalViva = evaluations.finalViva?.total ?? "";
+
+  const hasAnyScore =
+    proposal !== "" || midEval !== "" || finalViva !== "";
+
+  const grandTotal = hasAnyScore
+    ? Number(proposal || 0) + Number(midEval || 0) + Number(finalViva || 0)
+    : "";
+
+  return {
+    proposal,
+    midEval,
+    finalViva,
+    grandTotal,
+    hasAnyScore,
+    proposalRemark: evaluations.proposal?.remark ?? "",
+    midEvalRemark: evaluations.midEval?.remark ?? "",
+    finalVivaRemark: evaluations.finalViva?.remark ?? "",
+  };
+};
+
 export default function AdminDashboard() {
   // Navigation state
   const [activeTab, setActiveTab] = useState("overview"); // overview | teams | roles | subjects | deadlines
@@ -378,6 +408,13 @@ export default function AdminDashboard() {
       "Mid-Eval (20)",
       "Final Marks (50)",
       "Total (70)",
+      "Proposal Rubric (20)",
+      "Mid-Eval Rubric (30)",
+      "Final Viva Rubric (50)",
+      "Rubric Total (100)",
+      "Proposal Remark",
+      "Mid-Eval Remark",
+      "Final Viva Remark",
     ];
 
     const rows = [];
@@ -385,48 +422,61 @@ export default function AdminDashboard() {
       const g = gradesMap[t.teamId] || {};
       const mid = g.midEvalMarks ?? 0;
       const fin = g.finalMarks ?? 0;
+      const rubric = getRubricMetrics(g);
       const details = t.memberDetails || [];
+
+      const rubricCells = [
+        rubric.proposal,
+        rubric.midEval,
+        rubric.finalViva,
+        rubric.grandTotal,
+        csvEscape(rubric.proposalRemark),
+        csvEscape(rubric.midEvalRemark),
+        csvEscape(rubric.finalVivaRemark),
+      ];
 
       if (details.length > 0) {
         details.forEach((m) => {
           rows.push(
             [
-              `"${t.name}"`,
-              `"${t.subject || "General"}"`,
-              `"${m.course || t.course || "N/A"}"`,
-              `"${m.year || t.year || "N/A"}"`,
-              `"${m.section || t.section || "N/A"}"`,
-              `"${m.name || "N/A"}"`,
-              `"${m.classRollNo || "N/A"}"`,
-              `"${m.studentId || "N/A"}"`,
-              `"${m.universityRollNo || "N/A"}"`,
-              `"${t.facultyName || "Unassigned"}"`,
+              csvEscape(t.name),
+              csvEscape(t.subject || "General"),
+              csvEscape(m.course || t.course || "N/A"),
+              csvEscape(m.year || t.year || "N/A"),
+              csvEscape(m.section || t.section || "N/A"),
+              csvEscape(m.name || "N/A"),
+              csvEscape(m.classRollNo || "N/A"),
+              csvEscape(m.studentId || "N/A"),
+              csvEscape(m.universityRollNo || "N/A"),
+              csvEscape(t.facultyName || "Unassigned"),
               t.currentPhase,
               t.status,
               mid,
               fin,
               mid + fin,
+              ...rubricCells,
             ].join(",")
           );
         });
       } else {
         rows.push(
           [
-            `"${t.name}"`,
-            `"${t.subject || "General"}"`,
-            `"${t.course || "N/A"}"`,
-            `"${t.year || "N/A"}"`,
-            `"${t.section || "N/A"}"`,
-            `"${(t.memberNames || []).join(" | ")}"`,
+            csvEscape(t.name),
+            csvEscape(t.subject || "General"),
+            csvEscape(t.course || "N/A"),
+            csvEscape(t.year || "N/A"),
+            csvEscape(t.section || "N/A"),
+            csvEscape((t.memberNames || []).join(" | ")),
             "N/A",
             "N/A",
             "N/A",
-            `"${t.facultyName || "Unassigned"}"`,
+            csvEscape(t.facultyName || "Unassigned"),
             t.currentPhase,
             t.status,
             mid,
             fin,
             mid + fin,
+            ...rubricCells,
           ].join(",")
         );
       }
@@ -721,6 +771,7 @@ export default function AdminDashboard() {
                         const g = gradesMap[team.teamId] || {};
                         const mid = g.midEvalMarks ?? 0;
                         const fin = g.finalMarks ?? 0;
+                        const rubric = getRubricMetrics(g);
                         const details = team.memberDetails || [];
                         return (
                           <tr
@@ -775,10 +826,28 @@ export default function AdminDashboard() {
                               </span>
                             </td>
                             <td className="py-3.5 px-5 font-mono text-xs text-zinc-600 whitespace-nowrap">
-                              {mid}/20 · {fin}/50 ·{" "}
-                              <strong className="text-zinc-900">
-                                {mid + fin}/70
-                              </strong>
+                              <div>
+                                {mid}/20 · {fin}/50 ·{" "}
+                                <strong className="text-zinc-900">
+                                  {mid + fin}/70
+                                </strong>
+                              </div>
+                              {rubric.hasAnyScore && (
+                                <div className="text-[11px] text-zinc-500 mt-0.5">
+                                  Rubric:{" "}
+                                  {rubric.proposal === "" ? "—" : rubric.proposal}
+                                  /20 ·{" "}
+                                  {rubric.midEval === "" ? "—" : rubric.midEval}
+                                  /30 ·{" "}
+                                  {rubric.finalViva === ""
+                                    ? "—"
+                                    : rubric.finalViva}
+                                  /50 ·{" "}
+                                  <strong className="text-zinc-700">
+                                    {rubric.grandTotal}/100
+                                  </strong>
+                                </div>
+                              )}
                             </td>
                             <td className="py-3.5 px-5">
                               <select

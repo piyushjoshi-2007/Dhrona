@@ -14,6 +14,7 @@ import { useAuth } from "../context/AuthContext";
 import FacultySidebar from "../components/FacultySidebar";
 import BrandLogo from "../components/BrandLogo";
 import toast from "react-hot-toast";
+import EvaluationModal from "../components/EvaluationModal";
 
 const QUICK_FEEDBACK = [
   "Drive link access denied — enable Anyone with link.",
@@ -61,6 +62,8 @@ export default function FacultyDashboard() {
   const [editMid, setEditMid] = useState("");
   const [editFinal, setEditFinal] = useState("");
 
+  const [evaluatingTeam, setEvaluatingTeam] = useState(null);
+
   useEffect(() => {
     if (allowedSubjects.length > 0) {
       setNewSubjectName((prev) =>
@@ -78,7 +81,7 @@ export default function FacultyDashboard() {
         where("facultyId", "==", user.uid)
       );
       const snap = await getDocs(q);
-      const teamList = snap.docs.map((d) => d.data());
+      const teamList = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
       setTeams(teamList);
 
       const s1 = {},
@@ -523,6 +526,7 @@ export default function FacultyDashboard() {
     const g = gradesMap[team.teamId] || {};
     const details = team.memberDetails || [];
     const state = getTeamState(team);
+    const hasAnySubmission = Boolean(s1 || s2 || s3);
 
     return (
       <div
@@ -569,21 +573,48 @@ export default function FacultyDashboard() {
             )}
           </div>
 
-          <span
-            className={`px-2.5 py-0.5 rounded-full text-xs font-medium border shrink-0 ${
-              team.status === "completed"
-                ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={!hasAnySubmission}
+              onClick={() =>
+                setEvaluatingTeam({
+                  ...team,
+                  id: team.id || team.teamId,
+                  evaluations: g.evaluations || {},
+                  submittedPhases: {
+                    proposal: Boolean(s1),
+                    midEval: Boolean(s2),
+                    finalViva: Boolean(s3),
+                  },
+                })
+              }
+              title={
+                !hasAnySubmission
+                  ? "No submissions from this team yet"
+                  : "Evaluate submitted phases"
+              }
+              className="px-3 py-1 rounded-lg text-xs font-medium border border-zinc-300 bg-white text-zinc-700 hover:bg-zinc-50 transition disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+            >
+              {hasAnySubmission ? "Evaluate" : "No submission"}
+            </button>
+
+            <span
+              className={`px-2.5 py-0.5 rounded-full text-xs font-medium border shrink-0 ${
+                team.status === "completed"
+                  ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                  : state === "review"
+                  ? "bg-amber-50 text-amber-800 border-amber-200"
+                  : "bg-blue-50 text-blue-700 border-blue-200"
+              }`}
+            >
+              {team.status === "completed"
+                ? "Completed"
                 : state === "review"
-                ? "bg-amber-50 text-amber-800 border-amber-200"
-                : "bg-blue-50 text-blue-700 border-blue-200"
-            }`}
-          >
-            {team.status === "completed"
-              ? "Completed"
-              : state === "review"
-              ? `Phase ${team.currentPhase} · Needs Review`
-              : `Phase ${team.currentPhase} · Waiting`}
-          </span>
+                ? `Phase ${team.currentPhase} · Needs Review`
+                : `Phase ${team.currentPhase} · Waiting`}
+            </span>
+          </div>
         </div>
 
         {/* Phase 1 Review */}
@@ -1226,6 +1257,17 @@ export default function FacultyDashboard() {
           )}
         </main>
       </div>
+
+      {evaluatingTeam && (
+        <EvaluationModal
+          team={evaluatingTeam}
+          evaluatorName={userData?.name}
+          onClose={() => {
+            setEvaluatingTeam(null);
+            fetchAssignedTeams();
+          }}
+        />
+      )}
     </div>
   );
 }
