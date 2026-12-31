@@ -1053,7 +1053,7 @@ export default function AdminDashboard() {
                 disabled={savingDeadlines}
                 className="btn-primary px-5 py-2.5 rounded-lg text-xs disabled:opacity-50 cursor-pointer"
               >
-                {savingDeadlines ? "Saving..." : "Save deadlines"}
+                {savingDeadlines ? "Saving.." : "Save deadlines"}
               </button>
             </form>
           )}
