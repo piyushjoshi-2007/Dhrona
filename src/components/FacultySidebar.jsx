@@ -152,7 +152,7 @@ export default function FacultySidebar({
           className={navItemClass(activeTab === "review")}
         >
           <Icon name="inbox" />
-          <span className="flex-1 text-left">Needs Review</span>
+          <span className="flex-1 text-left">Need Review</span>
           {reviewCount > 0 && (
             <span className="text-[11px] font-mono px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200">
               {reviewCount}
